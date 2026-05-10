@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>GrowTracker Pro</title>
+    <style>
+        :root { --primary: #2e7d32; --accent: #fbc02d; --bg: #f1f8e9; --text: #1b5e20; --alert: #d32f2f; }
+        body { font-family: -apple-system, system-ui; background: var(--bg); color: var(--text); margin: 0; padding: 15px; padding-bottom: 50px; }
+        .card { background: white; padding: 15px; border-radius: 15px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); margin-bottom: 20px; }
+        label { font-size: 11px; font-weight: bold; display: block; margin-top: 10px; text-transform: uppercase; color: #666; }
+        input, select, textarea, button { width: 100%; padding: 12px; margin: 5px 0; border-radius: 8px; border: 1px solid #ddd; box-sizing: border-box; font-size: 16px; }
+        button { background: var(--primary); color: white; border: none; font-weight: bold; margin-top: 10px; cursor: pointer; }
+        .autocomplete-results { position: absolute; top: 100%; left: 0; right: 0; background: white; border: 1px solid #ccc; z-index: 1000; max-height: 150px; overflow-y: auto; display: none; }
+        .autocomplete-results div { padding: 12px; border-bottom: 1px solid #eee; }
+        .plant-item { border-left: 8px solid var(--primary); padding: 15px; margin-bottom: 15px; background: #fff; border-radius: 0 15px 15px 0; position: relative; box-shadow: 0 2px 5px rgba(0,0,0,0.05); }
+        .badge { background: #e8f5e9; padding: 3px 10px; border-radius: 8px; font-weight: bold; color: var(--primary); font-size: 11px; display: inline-block; margin: 2px; }
+        .timer-badge { background: #e0f2f1; color: #00796b; padding: 8px; border-radius: 8px; font-size: 12px; font-weight: bold; display: block; margin-top: 10px; text-align: center; border: 1px solid #b2dfdb; }
+        .timer-alert { background: #ffebee; color: #c62828; border: 1px solid #ef9a9a; animation: pulse 2s infinite; }
+        @keyframes pulse { 0% { opacity: 1; } 50% { opacity: 0.5; } 100% { opacity: 1; } }
+        .rec-box { background: #fffde7; border: 1px solid #fbc02d; padding: 10px; border-radius: 8px; margin: 10px 0; font-size: 12px; }
+        .update-box { background: #f9f9f9; padding: 10px; border-radius: 8px; margin-top: 10px; border: 1px dashed #ccc; display: none; }
+        .btn-group { display: flex; gap: 5px; }
+        .btn-small { flex: 1; font-size: 11px; padding: 8px; background: #546e7a; }
+        .active-timer { background: var(--primary) !important; border: 2px solid gold; }
+    </style>
+</head>
+<body>
+
+    <h2 style="text-align:center; color:var(--primary);">🌿 GrowTracker Pro</h2>
+
+    <div class="card">
+        <strong>Add New Plant</strong>
+        <div style="position:relative;">
+            <input type="text" id="strainInput" placeholder="Search strain..." autocomplete="off">
+            <div id="results" class="autocomplete-results"></div>
+        </div>
+        <button onclick="addPlant()">Add to Garden</button>
+    </div>
+
+    <div id="plantList"></div>
+
+    <script>
+        const strainDB = [
+            { name: "Blueberry Auto (Ice Head Seeds)", ph: 6.1, harvest: 65 },
+            { name: "Magnum XL Auto (Dr.Tricome)", ph: 6.4, harvest: 75 },
+            { name: "Auto Jack x Auto Critical (Ice Head Seeds)", ph: 6.2, harvest: 70 }
+        ];
+
+        let plants = JSON.parse(localStorage.getItem('growProData')) || [];
+
+        const input = document.getElementById('strainInput');
+        const results = document.getElementById('results');
+        input.addEventListener('input', () => {
+            const val = input.value.toLowerCase();
+            results.innerHTML = '';
+            if (val.length < 1) { results.style.display = 'none'; return; }
+            strainDB.filter(s => s.name.toLowerCase().includes(val)).forEach(match => {
+                const item = document.createElement('div');
+                item.innerText = match.name;
+                item.onclick = () => { input.value = match.name; results.style.display = 'none'; };
+                results.appendChild(item);
+            });
+            results.style.display = 'block';
+        });
+
+        function getInfo(days) {
+            if (days <= 3) return { stage: "Germination", rec: "Plain Water (pH 6.0)" };
+            if (days <= 17) return { stage: "Seedling", rec: "Runtzyme: 0.5ml/L" };
+            if (days <= 45) return { stage: "Vegetative", rec: "Runtzyme: 1ml/L" };
+            if (days <= 66) return { stage: "Early Flower", rec: "Runtzyme: 1ml, PK: 1ml, Wide Load: 1ml/L" };
+            return { stage: "Late Flower", rec: "Runtzyme: 1ml, PK: 2ml, Wide Load: 2ml, Climax: 2ml/L" };
+        }
+
+        function updateTimers() {
+            plants.forEach((p, i) => {
+                const timerDisplay = document.getElementById(`timer-display-${i}`);
+                if (!timerDisplay || !p.nextFeed) return;
+
+                const timeLeft = new Date(p.nextFeed) - new Date();
+                if (timeLeft <= 0) {
+                    timerDisplay.innerText = "⚠️ FEEDING OVERDUE!";
+                    timerDisplay.classList.add('timer-alert');
+                } else {
+                    const hours = Math.floor(timeLeft / 3600000);
+                    const mins = Math.floor((timeLeft % 3600000) / 60000);
+                    timerDisplay.innerText = `⏳ Next Feed: ${hours}h ${mins}m (${p.preferredInterval}h cycle)`;
+                    timerDisplay.classList.remove('timer-alert');
+                }
+            });
+        }
+
+        function renderPlants() {
+            const list = document.getElementById('plantList');
+            list.innerHTML = '';
+            plants.forEach((p, i) => {
+                const days = Math.floor((new Date() - new Date(p.timestamp)) / 86400000);
+                const info = getInfo(days);
+                
+                list.innerHTML += `
+                    <div class="plant-item">
+                        <strong style="font-size:18px;">${p.strain}</strong>
+                        <button onclick="deletePlant(${i})" style="float:right; background:none; color:red; margin:0; padding:0; font-size:11px;">Remove</button>
+                        <div style="margin-top:5px;">
+                            <span class="badge">Day ${days}</span>
+                            <span class="badge" style="background:#fff3e0;">${info.stage}</span>
+                        </div>
+
+                        <div id="timer-display-${i}" class="timer-badge">${p.nextFeed ? 'Calculating...' : 'Set a schedule below'}</div>
+
+                        <div class="rec-box">
+                            <strong>📋 Rec Feed:</strong> ${info.rec}
+                        </div>
+
+                        <div class="btn-group">
+                            <button class="btn-small ${p.preferredInterval == 24 ? 'active-timer' : ''}" onclick="setTimer(${i}, 24)">24h Cycle</button>
+                            <button class="btn-small ${p.preferredInterval == 48 ? 'active-timer' : ''}" onclick="setTimer(${i}, 48)">48h Cycle</button>
+                        </div>
+
+                        <button onclick="toggleUpdate(${i})" style="background:#607d8b; font-size:12px; width:100%;">Log Feed & Reset Timer</button>
+                        
+                        <div id="update-box-${i}" class="update-box">
+                            <label>Quick Note (pH/Nuts)</label>
+                            <textarea id="note-${i}" placeholder="Enter details..."></textarea>
+                            <button onclick="saveUpdate(${i})" style="width:100%;">Save & Start New Countdown</button>
+                        </div>
+                        <div style="font-size:10px; color:#777; margin-top:8px;">Last Log: ${p.history && p.history.length ? p.history[0] : 'None'}</div>
+                    </div>`;
+            });
+            updateTimers();
+        }
+
+        function addPlant() {
+            if(!input.value) return;
+            plants.push({
+                strain: input.value,
+                timestamp: new Date().toISOString(),
+                history: [],
+                nextFeed: null,
+                preferredInterval: null
+            });
+            save();
+            input.value = '';
+        }
+
+        function setTimer(i, hours) {
+            plants[i].preferredInterval = hours;
+            const now = new Date();
+            plants[i].nextFeed = new Date(now.getTime() + hours * 60 * 60 * 1000).toISOString();
+            save();
+        }
+
+        function saveUpdate(i) {
+            const note = document.getElementById(`note-${i}`).value;
+            const time = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
+            plants[i].history.unshift(`${time}: ${note || 'Fed'}`);
+            
+            // AUTO RESET LOGIC:
+            if (plants[i].preferredInterval) {
+                const hours = plants[i].preferredInterval;
+                const next = new Date(new Date().getTime() + hours * 60 * 60 * 1000);
+                plants[i].nextFeed = next.toISOString();
+            }
+
+            save();
+        }
+
+        function deletePlant(i) { if(confirm("Remove?")) { plants.splice(i,1); save(); } }
+        function toggleUpdate(i) {
+            const box = document.getElementById(`update-box-${i}`);
+            box.style.display = box.style.display === 'block' ? 'none' : 'block';
+        }
+        function save() {
+            localStorage.setItem('growProData', JSON.stringify(plants));
+            renderPlants();
+        }
+
+        setInterval(updateTimers, 30000); 
+        renderPlants();
+    </script>
+</body>
+</html>
